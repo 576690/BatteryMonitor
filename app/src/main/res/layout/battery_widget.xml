@@ -1,0 +1,43 @@
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent">
+    <ImageView android:id="@+id/card" android:layout_width="match_parent"
+        android:layout_height="match_parent" android:scaleType="fitXY"
+        android:src="@drawable/widget_preview" android:importantForAccessibility="no" />
+    <LinearLayout android:id="@+id/readings" android:layout_width="match_parent"
+        android:layout_height="match_parent" android:paddingStart="6dp" android:paddingEnd="6dp"
+        android:paddingTop="5dp" android:paddingBottom="5dp" android:gravity="center"
+        android:orientation="horizontal">
+        <LinearLayout android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="match_parent" android:gravity="center" android:orientation="vertical">
+            <TextView android:id="@+id/metric0" android:layout_width="match_parent"
+                android:layout_height="0dp" android:layout_weight="3" android:gravity="center"
+                android:includeFontPadding="false" android:fontFamily="sans-serif-medium"
+                android:autoSizeTextType="uniform" android:autoSizeMinTextSize="8sp"
+                android:autoSizeMaxTextSize="21sp" android:maxLines="1"
+                android:textColor="#FFFFFF" android:text="31.5°C" />
+            <TextView android:id="@+id/label0" android:layout_width="match_parent"
+                android:layout_height="0dp" android:layout_weight="2" android:gravity="center"
+                android:includeFontPadding="false" android:autoSizeTextType="uniform"
+                android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="11sp"
+                android:maxLines="1" android:textColor="#A1E9DE" android:text="@string/widget_temp" />
+        </LinearLayout>
+        <TextView android:id="@+id/options" android:layout_width="24dp"
+            android:layout_height="match_parent" android:gravity="center" android:text="⋮"
+            android:textSize="18sp" android:textColor="#A1E9DE"
+            android:contentDescription="@string/widget_name" />
+        <LinearLayout android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="match_parent" android:gravity="center" android:orientation="vertical">
+            <TextView android:id="@+id/metric1" android:layout_width="match_parent"
+                android:layout_height="0dp" android:layout_weight="3" android:gravity="center"
+                android:includeFontPadding="false" android:fontFamily="sans-serif-medium"
+                android:autoSizeTextType="uniform" android:autoSizeMinTextSize="8sp"
+                android:autoSizeMaxTextSize="21sp" android:maxLines="1"
+                android:textColor="#FFFFFF" android:text="82%" />
+            <TextView android:id="@+id/label1" android:layout_width="match_parent"
+                android:layout_height="0dp" android:layout_weight="2" android:gravity="center"
+                android:includeFontPadding="false" android:autoSizeTextType="uniform"
+                android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="11sp"
+                android:maxLines="1" android:textColor="#A1E9DE" android:text="@string/widget_level" />
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>

@@ -70,6 +70,9 @@ jobs:
           echo "Installed platforms:"; ls "$ANDROID_HOME/platforms"
           echo "Installed build-tools:"; ls "$ANDROID_HOME/build-tools"
 
+      - name: Install sampler NDK
+        run: sdkmanager --install "ndk;27.3.13750724"
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 

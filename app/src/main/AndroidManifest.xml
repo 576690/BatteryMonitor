@@ -46,6 +46,21 @@
             android:multiprocess="false"
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
 
+        <receiver android:name=".widget.BatteryWidget" android:exported="false"
+            android:label="@string/widget_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/battery_widget" />
+        </receiver>
+        <activity android:name=".widget.WidgetSettings" android:exported="true"
+            android:theme="@android:style/Theme.Material.Dialog.NoActionBar"
+            android:label="@string/widget_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
         <!-- Periodic re-arm of the root sampler (see DaemonWatchdog). -->
         <service
             android:name=".data.DaemonWatchdogService"

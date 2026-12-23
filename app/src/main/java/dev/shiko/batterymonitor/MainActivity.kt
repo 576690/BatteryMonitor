@@ -1,6 +1,10 @@
 package dev.shiko.batterymonitor
 
 import android.os.Bundle
+import androidx.lifecycle.lifecycleScope
+import dev.shiko.batterymonitor.widget.BatteryWidget
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -35,6 +39,11 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        lifecycleScope.launch(Dispatchers.IO) { BatteryWidget.refresh(applicationContext) }
     }
 
     override fun onResume() {

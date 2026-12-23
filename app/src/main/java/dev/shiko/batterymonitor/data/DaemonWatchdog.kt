@@ -59,6 +59,7 @@ class DaemonWatchdogService : JobService() {
             // A user who paused recording stays paused across reboots: the flag is persisted, so
             // the watchdog never revives the sampler behind the user's back (and reaps one that
             // outlived the pause, e.g. a sampler started by an older build before the flag was set).
+            runCatching { dev.shiko.batterymonitor.widget.BatteryWidget.refresh(applicationContext) }
             val paused = runCatching { SessionStore(applicationContext).loadRecordingPaused() }
                 .getOrDefault(false)
             if (paused) {

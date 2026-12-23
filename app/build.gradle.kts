@@ -138,3 +138,30 @@ dependencies {
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(libs.androidx.junit)
 }
+
+// A detached executable, not a JNI library. Ship it as an asset for the root bridge.
+abstract class CompileSampler : Exec() {
+    @get:OutputDirectory abstract val assetsDir: DirectoryProperty
+}
+val sdkRoot = androidComponents.sdkComponents.sdkDirectory
+val compileSampler = tasks.register<CompileSampler>("compileSampler") {
+    val ndk = providers.environmentVariable("ANDROID_NDK_HOME").orNull
+        ?: sdkRoot.get().dir("ndk/27.3.13750724").asFile.absolutePath
+    val host = System.getProperty("os.name")
+    val platform = when {
+        host.startsWith("Windows") -> "windows-x86_64"
+        host.startsWith("Mac") -> "darwin-x86_64"
+        else -> "linux-x86_64"
+    }
+    val exe = if (host.startsWith("Windows")) ".exe" else ""
+    val compiler = file("$ndk/toolchains/llvm/prebuilt/$platform/bin/clang++$exe")
+    val source = file("src/main/cpp/sampler.cpp")
+    assetsDir.set(layout.buildDirectory.dir("generated/samplerAssets"))
+    val output = assetsDir.get().file("bm-sampler").asFile
+    inputs.files(source, compiler)
+    commandLine(compiler, "--target=aarch64-linux-android29", "-std=c++17", "-nostdlib++",
+        "-Oz", "-Wall", "-Werror", "-fPIE", "-pie", "-Wl,-z,max-page-size=16384",
+        "-Wl,-s", source, "-o", output)
+}
+android.sourceSets.getByName("main").assets.directories.add(layout.buildDirectory.dir("generated/samplerAssets").get().asFile.path)
+tasks.named("preBuild").configure { dependsOn(compileSampler) }
