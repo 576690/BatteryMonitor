@@ -12,7 +12,7 @@ import java.io.RandomAccessFile
  *
  * The daemon only records; every rule (screen-on + discharging, session gaps, per-package
  * attribution) is applied by [PowerStatsRepository] when the samples are ingested, so the daemon
- * can stay a small native loop.
+ * can stay a dumb, dependency-free shell loop.
  */
 internal data class DaemonSample(
     val timestampMillis: Long,
@@ -45,14 +45,22 @@ internal data class DaemonStatus(
     val heartbeatMillis: Long? = null,
     /** Rated capacity published in the state file (mAh), when the daemon has read it. */
     val chargeFullMilliAmpHours: Float? = null,
-    /** The running sampler was started from a different (older) copy of the binary. */
+    /** The running sampler was started from a different (older) copy of the script. */
     val outdated: Boolean = false,
 )
 
 /**
- * Detached native sampler started via su or root Shizuku. The process holds an exclusive
- * lock on its pidfile and writes the existing samples.log format while the UI is frozen.
- * Process probes also recognise the legacy shell daemon during upgrades.
+ * Manages the root sampling daemon: a detached `/system/bin/sh` loop started through Shizuku.
+ *
+ * Why a daemon: Android freezes a cached app process (`cgroup.freeze=1`, ~10 s after HOME on this
+ * ROM), which stops the 3 s sampling loop inside the app. The daemon is a child of the Shizuku
+ * server (uid 0), not of the app, so it keeps reading sysfs and appends samples to
+ * `files/monitor/samples.log`; the app reads the new lines whenever it gets CPU again.
+ *
+ * Single instance is enforced twice: the script takes an atomic hard-link lock before sampling and
+ * reaps every other sampler it finds, and [ensureRunning] additionally verifies the process table
+ * before and after a start. [status] never trusts a cached flag — it asks `/proc` every time, so a
+ * dead daemon can never be reported as running.
  */
 internal class RootMonitorDaemon(context: Context) {
 
@@ -94,7 +102,7 @@ internal class RootMonitorDaemon(context: Context) {
             instances = probe.pids.size,
             heartbeatMillis = probe.heartbeatMillis,
             chargeFullMilliAmpHours = probe.chargeFullMilliAmpHours,
-            outdated = state == DaemonState.RUNNING && probe.samplerVersion != SAMPLER_VERSION,
+            outdated = state == DaemonState.RUNNING && probe.scriptVersion != SCRIPT_VERSION,
         )
     }
 
@@ -138,10 +146,10 @@ internal class RootMonitorDaemon(context: Context) {
             return true
         }
         if (before.outdated) {
-            Log.d(TAG, "ensureRunning: sampler runs an older sampler, replacing it")
+            Log.d(TAG, "ensureRunning: sampler runs an older script, replacing it")
         }
         // Leftovers (legacy build, duplicate, stale pidfile) are removed before the fresh start;
-        // stopping first keeps the log free of a second writer.
+        // the script would reap them too, but stopping first keeps the log free of a second writer.
         if (before.instances > 0) {
             Log.d(TAG, "ensureRunning: replacing ${before.instances} existing sampler(s)")
             stopAll()
@@ -157,7 +165,7 @@ internal class RootMonitorDaemon(context: Context) {
      * Kills every running sampler and starts exactly one fresh daemon.
      *
      * Used by the manual "restart sampler" action and by the heartbeat watchdog. The stop scan is
-     * self-contained (it does not rely on the staged executable's version), so an upgrade from an old
+     * self-contained (it does not rely on the staged script's version), so an upgrade from an old
      * build cannot leave a second sampler behind.
      */
     @Synchronized
@@ -226,7 +234,7 @@ internal class RootMonitorDaemon(context: Context) {
         val pidfilePid: Int?,
         val heartbeatMillis: Long?,
         val chargeFullMilliAmpHours: Float?,
-        val samplerVersion: Int?,
+        val scriptVersion: Int?,
     )
 
     /**
@@ -245,7 +253,7 @@ internal class RootMonitorDaemon(context: Context) {
         var pidfilePid: Int? = null
         var heartbeatMillis: Long? = null
         var chargeFullMilliAmpHours: Float? = null
-        var samplerVersion: Int? = null
+        var scriptVersion: Int? = null
         var processCount = 0
         for (line in output.lineSequence()) {
             when {
@@ -266,7 +274,7 @@ internal class RootMonitorDaemon(context: Context) {
                     if (seconds != null && seconds > 0L) heartbeatMillis = seconds * 1_000L
                     chargeFullMilliAmpHours = fields.getOrNull(4)
                         ?.toLongOrNull()?.takeIf { it > 0L }?.let { it / 1000f }
-                    samplerVersion = fields.getOrNull(5)?.toIntOrNull()
+                    scriptVersion = fields.getOrNull(5)?.toIntOrNull()
                 }
             }
         }
@@ -274,15 +282,16 @@ internal class RootMonitorDaemon(context: Context) {
         // the probe itself failed (e.g. an unsupported `-o`), and an empty pid list must not be
         // mistaken for "the daemon is stopped".
         if (processCount < 2) return null
-        return Probe(pids, pidfilePid, heartbeatMillis, chargeFullMilliAmpHours, samplerVersion)
+        return Probe(pids, pidfilePid, heartbeatMillis, chargeFullMilliAmpHours, scriptVersion)
     }
 
     private fun probeCommand(): String = buildString {
-        append("ps -A -o PID,ARGS 2>/dev/null | { n=0; while read -r p a; do n=\$((n+1)); ")
-        append("case \"\$a\" in ")
-        append("$SAMPLER_PATTERN) echo \"P:\$p\" ;; esac; done; echo N:\$n; }; ")
+        append("ps -A -o PID,ARGS 2>/dev/null | while read -r p a; do ")
+        append("case \"\$a\" in 'sh -c '*) ;; '/system/bin/sh -c '*) ;; ")
+        append("*bm-daemon.sh*) echo \"P:\$p\" ;; esac; done; ")
         append("echo \"F:\$(cat '").append(pidFile.absolutePath).append("' 2>/dev/null)\"; ")
         append("echo \"H:\$(cat '").append(stateFile.absolutePath).append("' 2>/dev/null)\"; ")
+        append("echo \"N:\$(ps -A -o PID,ARGS 2>/dev/null | wc -l)\"; ")
         append("echo ").append(END_MARKER)
     }
 
@@ -297,13 +306,13 @@ internal class RootMonitorDaemon(context: Context) {
 
     /**
      * The stop scan is intentionally self-contained: it matches the sampler's cmdline directly
-     * instead of calling the staged executable, so it also works when the staged copy is from an older
+     * instead of calling the staged script, so it also works when the staged copy is from an older
      * build (an old copy would treat `--stop` as a log path and spawn yet another daemon).
      */
     private fun stopCommand(): String = buildString {
         append("ps -A -o PID,ARGS 2>/dev/null | while read -r p a; do ")
-        append("case \"\$a\" in ")
-        append("$SAMPLER_PATTERN) kill -9 \"\$p\" 2>/dev/null ;; esac; done; ")
+        append("case \"\$a\" in 'sh -c '*) ;; '/system/bin/sh -c '*) ;; ")
+        append("*bm-daemon.sh*) kill -9 \"\$p\" 2>/dev/null ;; esac; done; ")
         append("rm -f '").append(pidFile.absolutePath).append("' ")
         append("'").append(stateFile.absolutePath).append("' ")
         append("'").append(LOCK_PATH).append("' 2>/dev/null; ")
@@ -311,36 +320,44 @@ internal class RootMonitorDaemon(context: Context) {
     }
 
     private fun start(): Boolean {
-        val binary = binaryBase64()
-        if (binary == null || binary.length > 110_000) {
+        val script = scriptBase64()
+        if (script == null) {
             Log.w(TAG, "start: cannot read the daemon asset")
             return false
         }
-        val output = ShizukuBridge.exec(startCommand(binary), timeoutMillis = START_TIMEOUT_MILLIS)
+        val output = ShizukuBridge.exec(startCommand(script), timeoutMillis = START_TIMEOUT_MILLIS)
             ?: return false
         val started = output.contains(STARTED_MARKER)
         Log.d(TAG, "start: started=$started output=${output.trim().take(160)}")
         return started
     }
 
-    private fun binaryBase64(): String? = runCatching {
-        val bytes = appContext.assets.open(SAMPLER_ASSET).use { it.readBytes() }
+    private fun scriptBase64(): String? = runCatching {
+        val bytes = appContext.assets.open(SCRIPT_ASSET).use { it.readBytes() }
         Base64.encodeToString(bytes, Base64.NO_WRAP)
     }.getOrNull()
 
-    // Use a fresh private directory for each launch. Unlink the executable after startup.
-    private fun startCommand(binaryBase64: String): String = buildString {
-        append("mkdir -p '").append(monitorDir.absolutePath).append("' || exit 1; ")
-        append("d=\$(mktemp -d /data/local/tmp/bm.XXXXXXXX) || exit 1; ")
-        append("trap 'rm -f \"\$d/bm-sampler\"; rmdir \"\$d\"' EXIT; ")
-        append("printf '%s' '").append(binaryBase64).append("' | base64 -d > \"\$d/bm-sampler\"")
-        append(" && chmod 700 \"\$d/bm-sampler\"")
-        append(" && (setsid \"\$d/bm-sampler\" --run")
+    /**
+     * The script is shipped base64-encoded so root never has to read from the app's (SELinux
+     * protected) data dir; it is decoded into `/data/local/tmp`, which root can execute from.
+     *
+     * The staged copy is replaced atomically (`mv`): writing over a script that an old daemon is
+     * still executing can corrupt its loop mid-iteration.
+     */
+    private fun startCommand(scriptBase64: String): String = buildString {
+        append("mkdir -p '").append(monitorDir.absolutePath).append("' 2>/dev/null")
+        append(" && printf '%s' '").append(scriptBase64).append("' | base64 -d > ")
+        append(STAGED_SCRIPT).append(".new")
+        append(" && chmod 755 ").append(STAGED_SCRIPT).append(".new")
+        append(" && mv -f ").append(STAGED_SCRIPT).append(".new ").append(STAGED_SCRIPT)
+        append(" && (setsid sh ").append(STAGED_SCRIPT).append(" --run")
         append(" '").append(logFile.absolutePath).append("'")
         append(" '").append(pidFile.absolutePath).append("'")
         append(" '").append(stateFile.absolutePath).append("'")
+        append(" '").append(LOCK_PATH).append("'")
         append(" >/dev/null 2>&1 </dev/null &)")
-        // Wait for the first heartbeat before removing the staged executable.
+        // The pidfile and the heartbeat are published only after every other sampler is gone, so
+        // this poll doubles as a real "started and single" check.
         append(" ; i=0; while [ \$i -lt 40 ]; do ")
         append("p=\$(cat '").append(pidFile.absolutePath).append("' 2>/dev/null); ")
         append("if [ -n \"\$p\" ] && kill -0 \"\$p\" 2>/dev/null && [ -s '")
@@ -432,14 +449,13 @@ internal class RootMonitorDaemon(context: Context) {
         const val LOG_FILE = "samples.log"
         const val PID_FILE = "daemon.pid"
         const val STATE_FILE = "daemon.state"
-        const val SAMPLER_PATTERN = "'sh /data/local/tmp/bm-daemon.sh --run '*|" +
-            "'/system/bin/sh /data/local/tmp/bm-daemon.sh --run '*|" +
-            "'/data/local/tmp/bm.'*'/bm-sampler --run '*"
-        const val SAMPLER_ASSET = "bm-sampler"
-        // Keep in sync with sampler.cpp.
-        const val SAMPLER_VERSION = 5
+        const val SCRIPT_ASSET = "monitor-daemon.sh"
+        const val STAGED_SCRIPT = "/data/local/tmp/bm-daemon.sh"
 
-        // Only used when cleaning up a legacy shell sampler.
+        /** Must match `VERSION` in `monitor-daemon.sh`; bump both when the script changes. */
+        const val SCRIPT_VERSION = 4
+
+        /** Global lock file: only one sampler may hold it, across app versions and processes. */
         const val LOCK_PATH = "/data/local/tmp/bm-daemon.lock"
 
         const val STARTED_MARKER = "STARTED"

@@ -21,14 +21,14 @@ import kotlin.math.abs
 import kotlin.math.max
 
 internal val metrics = intArrayOf(R.string.widget_temp, R.string.widget_level, R.string.widget_volt,
-    R.string.widget_current, R.string.widget_power, R.string.widget_status)
+    R.string.widget_current, R.string.widget_power)
 
 internal fun Context.settings(id: Int) = getSharedPreferences("widget_$id", Context.MODE_PRIVATE)
 internal fun Context.image(id: Int, kind: String) = File(noBackupFilesDir, "widget_${id}_$kind.png")
 
 internal data class Style(
-    val left: Int = 0, val right: Int = 1, val opacity: Int = 88, val blur: Int = 28,
-    val card: Int = Color.rgb(21, 35, 52), val labels: Int = Color.rgb(160, 237, 224),
+    val left: Int = 0, val right: Int = 1, val opacity: Int = 88,
+    val card: Int = Color.rgb(21, 35, 52),
     val values: Int = Color.WHITE,
 ) {
     fun background(photo: Bitmap?): Bitmap {
@@ -38,22 +38,13 @@ internal data class Style(
         val canvas = Canvas(bitmap)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         canvas.drawColor(card)
-        if (photo == null) {
-            paint.color = labels
-            paint.alpha = 85
-            canvas.drawCircle(29f, 7f, 51f, paint)
-            paint.alpha = 45
-            canvas.drawCircle(159f, 92f, 49f, paint)
-        } else {
+        if (photo != null) {
             val scale = max(w.toFloat() / photo.width, h.toFloat() / photo.height)
             val dx = (w - scale * photo.width) / 2
             val dy = (h - scale * photo.height) / 2
             canvas.drawBitmap(photo, null, RectF(dx, dy, w - dx, h - dy), paint)
             canvas.drawColor((card and 0xffffff) or 0x60000000)
         }
-        val pixels = IntArray(w * h)
-        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
-        bitmap.setPixels(gaussian(pixels, w, h, blur), 0, w, 0, 0, w, h)
         val result = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         paint.shader = android.graphics.BitmapShader(bitmap, android.graphics.Shader.TileMode.CLAMP,
             android.graphics.Shader.TileMode.CLAMP)
@@ -65,9 +56,10 @@ internal data class Style(
     companion object {
         fun load(context: Context, id: Int): Style = with(context.settings(id)) {
             val d = Style()
-            Style(getInt("left", d.left), getInt("right", d.right), getInt("opacity", d.opacity),
-                getInt("blur", d.blur), getInt("card", d.card), getInt("labels", d.labels),
-                getInt("values", d.values))
+            fun metric(key: String, fallback: Int) =
+                getInt(key, fallback).takeIf { it in metrics.indices } ?: fallback
+            Style(metric("left", d.left), metric("right", d.right), getInt("opacity", d.opacity),
+                getInt("card", d.card), getInt("values", d.values))
         }
     }
 }
@@ -82,20 +74,12 @@ internal fun readings(context: Context): List<String> {
     val ma = context.getSystemService(BatteryManager::class.java)
         .getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
         .takeUnless { it == Int.MIN_VALUE }?.div(1000.0)
-    val status = when (extra(BatteryManager.EXTRA_STATUS)) {
-        BatteryManager.BATTERY_STATUS_CHARGING -> R.string.widget_charging
-        BatteryManager.BATTERY_STATUS_DISCHARGING -> R.string.widget_discharging
-        BatteryManager.BATTERY_STATUS_FULL -> R.string.widget_full
-        BatteryManager.BATTERY_STATUS_NOT_CHARGING -> R.string.widget_idle
-        else -> null
-    }
     return listOf(
         temp?.let { "%.1f°C".format(it / 10.0) },
         if (level != null && level >= 0 && scale != null && scale > 0) "${level * 100 / scale}%" else null,
         mv?.let { "%.2f V".format(it / 1000.0) },
         ma?.let { "%.0f mA".format(it) },
         if (mv != null && ma != null) "%.2f W".format(abs(ma) * mv / 1e6) else null,
-        status?.let { context.getString(it) },
     ).map { it ?: "—" }
 }
 
@@ -109,6 +93,7 @@ class BatteryWidget : AppWidgetProvider() {
         for (id in ids) {
             context.deleteSharedPreferences("widget_$id")
             context.image(id, "photo").delete()
+            context.image(id, "background").delete()
             context.image(id, "card").delete()
         }
     }
@@ -123,26 +108,21 @@ class BatteryWidget : AppWidgetProvider() {
         internal fun render(context: Context, id: Int, data: List<String> = readings(context)) {
             val style = Style.load(context, id)
             val views = RemoteViews(context.packageName, R.layout.battery_widget)
-            val card = context.image(id, "card").takeIf(File::exists)?.let { BitmapFactory.decodeFile(it.path) }
-                ?: style.background(null)
+            val card = context.image(id, "background").takeIf(File::exists)?.let { BitmapFactory.decodeFile(it.path) }
+                ?: style.background(context.image(id, "photo").takeIf(File::exists)?.let { BitmapFactory.decodeFile(it.path) })
             views.setImageViewBitmap(R.id.card, card)
-            fun bind(label: Int, value: Int, metric: Int) {
-                views.setTextViewText(label, context.getString(metrics[metric]))
-                views.setTextViewText(value, data[metric])
-                views.setTextColor(label, style.labels)
-                views.setTextColor(value, style.values)
-            }
-            bind(R.id.label0, R.id.metric0, style.left)
-            bind(R.id.label1, R.id.metric1, style.right)
-            views.setTextColor(R.id.options, style.labels)
+            views.setTextViewText(R.id.metric0, data[style.left])
+            views.setTextViewText(R.id.metric1, data[style.right])
+            views.setTextColor(R.id.metric0, style.values)
+            views.setTextColor(R.id.metric1, style.values)
             val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             val edit = Intent(context, WidgetSettings::class.java)
                 .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
             val refresh = Intent(context, BatteryWidget::class.java)
                 .setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE)
                 .putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, intArrayOf(id))
-            views.setOnClickPendingIntent(R.id.readings, PendingIntent.getBroadcast(context, id, refresh, flags))
-            views.setOnClickPendingIntent(R.id.options, PendingIntent.getActivity(context, id, edit, flags))
+            views.setOnClickPendingIntent(R.id.metric0, PendingIntent.getBroadcast(context, id, refresh, flags))
+            views.setOnClickPendingIntent(R.id.metric1, PendingIntent.getActivity(context, id, edit, flags))
             AppWidgetManager.getInstance(context).updateAppWidget(id, views)
         }
     }

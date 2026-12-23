@@ -97,7 +97,7 @@ class WidgetSettings : ComponentActivity() {
         fun slider(title: Int, initial: Int, maxValue: Int, change: (Int) -> Unit) {
             val label = TextView(this)
             fun update(n: Int) {
-                label.text = getString(title) + "  " + n + if (maxValue == 100) "%" else " px"
+                label.text = getString(title) + "  " + n + "%"
             }
             update(initial)
             form.addView(label)
@@ -116,7 +116,6 @@ class WidgetSettings : ComponentActivity() {
             }, -1, dp(38))
         }
         slider(R.string.widget_opacity, style.opacity, 100) { style = style.copy(opacity = it) }
-        slider(R.string.widget_blur, style.blur, 54) { style = style.copy(blur = it) }
         form.addView(row().apply {
             addView(Button(context).apply {
                 setText(R.string.widget_photo)
@@ -166,7 +165,6 @@ class WidgetSettings : ComponentActivity() {
             form.addView(palette)
         }
         colorField(R.string.widget_card, style.card) { style = style.copy(card = it) }
-        colorField(R.string.widget_labels, style.labels) { style = style.copy(labels = it) }
         colorField(R.string.widget_values, style.values) { style = style.copy(values = it) }
         root.addView(Button(this).apply {
             setText(R.string.widget_save)
@@ -185,13 +183,8 @@ class WidgetSettings : ComponentActivity() {
     private fun redraw() {
         val s = style
         val picture = photo
-        fun bind(label: Int, value: Int, index: Int) {
-            preview.findViewById<TextView>(label).apply { setText(metrics[index]); setTextColor(s.labels) }
-            preview.findViewById<TextView>(value).apply { text = data[index]; setTextColor(s.values) }
-        }
-        bind(R.id.label0, R.id.metric0, s.left)
-        bind(R.id.label1, R.id.metric1, s.right)
-        preview.findViewById<TextView>(R.id.options).setTextColor(s.labels)
+        preview.findViewById<TextView>(R.id.metric0).apply { text = data[s.left]; setTextColor(s.values) }
+        preview.findViewById<TextView>(R.id.metric1).apply { text = data[s.right]; setTextColor(s.values) }
         drawing?.cancel()
         drawing = lifecycleScope.launch {
             delay(60)
@@ -213,10 +206,10 @@ class WidgetSettings : ComponentActivity() {
                         }
                     }
                     store("photo", picture)
-                    store("card", s.background(picture))
+                    store("background", s.background(picture))
                     settings(widgetId).edit().putInt("left", s.left).putInt("right", s.right)
-                        .putInt("blur", s.blur).putInt("opacity", s.opacity).putInt("card", s.card)
-                        .putInt("labels", s.labels).putInt("values", s.values).commit()
+                        .putInt("opacity", s.opacity).putInt("card", s.card)
+                        .putInt("values", s.values).commit()
                 }.getOrDefault(false)
             }
             if (ok) {

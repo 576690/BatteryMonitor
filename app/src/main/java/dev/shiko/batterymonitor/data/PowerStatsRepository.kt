@@ -576,10 +576,7 @@ class PowerStatsRepository(context: Context) {
     private fun onTick() {
         val now = System.currentTimeMillis()
         maybeRefreshShizukuState(now)
-        // A recent daemon sample already has the live sysfs values. Fall back to a direct
-        // read after a gap, or while paused/charging. Screen and charging events still read now.
-        if (!daemonActive || recordingPaused || now - lastReadingAtMillis !in 0..6_000L ||
-            lastReading?.discharging != true) requestBatteryReading()
+        requestBatteryReading()
         // Probes the real process table; starts / replaces the sampler when it is not the single
         // healthy instance. Internally throttled, so this is cheap on every 3 s tick.
         maintainDaemon()
@@ -1531,10 +1528,6 @@ class PowerStatsRepository(context: Context) {
             chargeCounterMicroAmpHours = raw.chargeCounterMicroAmpHours,
             chargeFullMilliAmpHours = raw.chargeFullMilliAmpHours,
         )
-        if (daemonActive && sample.timestampMillis > lastReadingAtMillis && raw.discharging &&
-            System.currentTimeMillis() - sample.timestampMillis in 0..6_000L) {
-            handleBatteryReading(raw.copy(chargeFullMilliAmpHours = chargeFullMilliAmpHours), null)
-        }
         handleSampling(
             reading = reading,
             screenOn = sample.screenOn,
