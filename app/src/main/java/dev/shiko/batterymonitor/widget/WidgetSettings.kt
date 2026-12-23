@@ -94,6 +94,25 @@ class WidgetSettings : ComponentActivity() {
             choices.addView(group, cell())
         }
         form.addView(choices)
+        val auto = CheckBox(this).apply {
+            setText(R.string.widget_auto)
+            isChecked = settings(widgetId).getBoolean("auto", false)
+        }
+        form.addView(auto)
+        val interval = Spinner(this).apply {
+            adapter = ArrayAdapter(this@WidgetSettings, android.R.layout.simple_spinner_dropdown_item,
+                homeIntervals.map { getString(R.string.widget_seconds, it) })
+            setSelection(homeIntervals.indexOf(homeInterval()))
+        }
+        val timing = row().apply {
+            addView(TextView(context).apply { setText(R.string.widget_interval) }, cell())
+            addView(interval, cell())
+            visibility = if (auto.isChecked) View.VISIBLE else View.GONE
+        }
+        form.addView(timing)
+        auto.setOnCheckedChangeListener { _, enabled ->
+            timing.visibility = if (enabled) View.VISIBLE else View.GONE
+        }
         fun slider(title: Int, initial: Int, maxValue: Int, change: (Int) -> Unit) {
             val label = TextView(this)
             fun update(n: Int) {
@@ -171,7 +190,7 @@ class WidgetSettings : ComponentActivity() {
             setOnClickListener {
                 if (colors.any { it.error != null }) return@setOnClickListener
                 isEnabled = false
-                save(this)
+                save(this, auto.isChecked, homeIntervals[interval.selectedItemPosition])
             }
         })
         setContentView(root)
@@ -193,7 +212,7 @@ class WidgetSettings : ComponentActivity() {
         }
     }
 
-    private fun save(button: Button) {
+    private fun save(button: Button, autoRefresh: Boolean, seconds: Int) {
         val s = style
         val picture = photo
         lifecycleScope.launch {
@@ -207,12 +226,17 @@ class WidgetSettings : ComponentActivity() {
                     }
                     store("photo", picture)
                     store("background", s.background(picture))
+                    if (autoRefresh) {
+                        check(getSharedPreferences("widget_refresh", MODE_PRIVATE).edit()
+                            .putInt("seconds", seconds).commit())
+                    }
                     settings(widgetId).edit().putInt("left", s.left).putInt("right", s.right)
                         .putInt("opacity", s.opacity).putInt("card", s.card)
-                        .putInt("values", s.values).commit()
+                        .putInt("values", s.values).putBoolean("auto", autoRefresh).commit()
                 }.getOrDefault(false)
             }
             if (ok) {
+                BatteryWidget.syncLauncher(this@WidgetSettings)
                 BatteryWidget.render(this@WidgetSettings, widgetId)
                 setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId))
                 finish()

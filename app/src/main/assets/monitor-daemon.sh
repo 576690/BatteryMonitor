@@ -33,7 +33,7 @@ esac
 # Bump whenever this file changes: the app compares it with the version published in STATE and
 # replaces a daemon left over from an older build (otherwise an app update would keep sampling
 # with the old script until the next reboot).
-VERSION=4
+VERSION=6
 
 # True when $1 is a live sampler. `sh -c` wrappers are excluded because their
 # command text contains this script's name and they must never be killed.
@@ -159,6 +159,8 @@ chmod 666 "$PIDFILE" 2>/dev/null
 write_state
 
 count=0
+widget_home="${DIR%/*}/widget-home"
+last_widget=0
 while :; do
   # The app was uninstalled or its data wiped: stop quietly.
   [ -d "$DIR" ] || exit 0
@@ -208,11 +210,36 @@ while :; do
 
   echo "$now|$screen|$cap|$volt|$cur|$temp|$status|$cc|$fg" >> "$LOG"
 
+  # Only opted-in cards. Reuse the existing foreground check, never wake a sleeping device.
+  home=""
+  refresh_seconds=""
+  if [ "$screen" = 1 ] && [ -n "$fg" ] && [ -f "$widget_home" ]; then
+    IFS=' ' read -r home refresh_seconds < "$widget_home" 2>/dev/null || home=""
+    case "$refresh_seconds" in
+      3|6|9|15|30|60) ;;
+      *) home="" ;;
+    esac
+  fi
+  if [ -n "$home" ] && [ "$fg" = "$home" ]; then
+    if [ "$last_widget" -eq 0 ] || [ "$now" -lt "$last_widget" ] || [ $((now - last_widget)) -ge "$refresh_seconds" ]; then
+      last_widget=$now
+      am broadcast --user current -a dev.shiko.batterymonitor.HOME_REFRESH \
+        -n dev.shiko.batterymonitor/.widget.BatteryWidget >/dev/null 2>&1 &
+    fi
+  else
+    last_widget=0
+  fi
+
   # Sample every 3 s throughout discharge, including while the screen is off.
   if [ "$status" = "3" ] || [ "$status" = "4" ]; then
     interval=3
   else
     interval=15
+  fi
+
+  # Only speed up charging samples if the visible launcher needs faster updates.
+  if [ -n "$home" ] && [ "$fg" = "$home" ] && [ "$refresh_seconds" -lt "$interval" ]; then
+    interval=$refresh_seconds
   fi
 
   write_state "$now"

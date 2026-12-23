@@ -16,4 +16,7 @@
     <string name="widget_reset">画像をリセット</string>
     <string name="widget_invalid">#RRGGBB で入力</string>
     <string name="widget_error">画像の読み込みまたは保存に失敗しました</string>
+    <string name="widget_auto">ホーム画面で自動更新（全ページ、Root 計測中）</string>
+    <string name="widget_interval">更新間隔（有効なカード共通）</string>
+    <string name="widget_seconds">%1$d 秒</string>
 </resources>
